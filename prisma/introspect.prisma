@@ -1,0 +1,115 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Animal {
+  id                 Int                 @id @default(autoincrement())
+  nombre             String
+  historia           String?
+  estado             String              @default("disponible")
+  tipo               String
+  fechaRescate       DateTime            @default(now())
+  adoptado           Boolean             @default(false)
+  imageUrl           String?
+  imagen             String?
+  castrado           Boolean             @default(false)
+  desparasitado      Boolean             @default(false)
+  edad               String?
+  estadoSalud        String?
+  fechaActualizacion DateTime            @default(now())
+  fechaCreacion      DateTime            @default(now())
+  localidad          String?
+  organizacionId     Int?
+  personalidad       String?
+  publicado          Boolean             @default(true)
+  raza               String?
+  requisitos         String?
+  sexo               String?
+  tamanio            String?
+  vacunado           Boolean             @default(false)
+  Organizacion       Organizacion?       @relation(fields: [organizacionId], references: [id])
+  Necesidad          Necesidad[]
+  SolicitudAdopcion  SolicitudAdopcion[]
+
+  @@index([estado])
+  @@index([organizacionId])
+  @@index([publicado])
+}
+
+model Necesidad {
+  id             Int     @id @default(autoincrement())
+  descripcion    String
+  montoNecesario Int?
+  montoRecaudado Int     @default(0)
+  completada     Boolean @default(false)
+  animalId       Int
+  Animal         Animal  @relation(fields: [animalId], references: [id], onDelete: Cascade)
+
+  @@index([animalId])
+}
+
+model Organizacion {
+  id                 Int                 @id @default(autoincrement())
+  nombre             String
+  email              String              @unique
+  telefono           String?
+  localidad          String?
+  provincia          String?
+  direccion          String?
+  descripcion        String?
+  logo               String?
+  instagram          String?
+  facebook           String?
+  estado             String              @default("pendiente")
+  fechaCreacion      DateTime            @default(now())
+  fechaActualizacion DateTime            @default(now())
+  Animal             Animal[]
+  SolicitudAdopcion  SolicitudAdopcion[]
+  Usuario            Usuario[]
+}
+
+model SolicitudAdopcion {
+  id                 Int           @id @default(autoincrement())
+  nombreCompleto     String
+  email              String
+  telefono           String
+  localidad          String
+  vivienda           String
+  otrosAnimales      String?
+  motivo             String
+  aceptaContacto     Boolean       @default(false)
+  estado             String        @default("nueva")
+  observaciones      String?
+  fechaCreacion      DateTime      @default(now())
+  fechaActualizacion DateTime      @default(now())
+  animalId           Int
+  organizacionId     Int?
+  Animal             Animal        @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  Organizacion       Organizacion? @relation(fields: [organizacionId], references: [id])
+
+  @@index([animalId])
+  @@index([estado])
+  @@index([organizacionId])
+}
+
+model Usuario {
+  id                 Int           @id @default(autoincrement())
+  email              String        @unique
+  password           String
+  rol                String        @default("admin")
+  fechaCreacion      DateTime      @default(now())
+  activo             Boolean       @default(true)
+  fechaActualizacion DateTime      @default(now())
+  nombre             String?
+  organizacionId     Int?
+  resetTokenExpira   DateTime?
+  resetTokenHash     String?
+  Organizacion       Organizacion? @relation(fields: [organizacionId], references: [id])
+
+  @@index([organizacionId])
+}

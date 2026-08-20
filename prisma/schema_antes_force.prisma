@@ -1,0 +1,37 @@
+// ----------------------------------------------------
+// SOLICITUDES DE ADOPCIÓN
+// ----------------------------------------------------
+
+model SolicitudAdopcion {
+  id Int @id @default(autoincrement())
+
+  // Datos de la persona interesada
+  nombreCompleto String
+  email          String
+  telefono       String
+  localidad      String
+  vivienda       String
+  otrosAnimales  String?
+  motivo         String
+  aceptaContacto Boolean @default(false)
+
+  // Gestión de la solicitud
+  estado          String    @default("pendiente")
+  observaciones   String?
+  fechaResolucion DateTime?
+
+  fechaCreacion      DateTime @default(now())
+  fechaActualizacion DateTime @default(now()) @updatedAt
+
+  // Animal solicitado
+  animalId Int
+  animal   Animal @relation(fields: [animalId], references: [id], onDelete: Cascade)
+
+  // Organización responsable del animal
+  organizacionId Int?
+  organizacion   Organizacion? @relation(fields: [organizacionId], references: [id], onDelete: SetNull)
+
+  @@index([animalId])
+  @@index([organizacionId])
+  @@index([estado])
+}
