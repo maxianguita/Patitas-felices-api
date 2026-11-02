@@ -97,7 +97,7 @@ before(async () => {
   assert.match(schema, /^patitas_test_[a-f0-9]{16}$/);
   await database.query(`CREATE SCHEMA "${schema}"`);
   created = true;
-  const diff = spawnSync(process.execPath, [path.join(__dirname, '../node_modules/prisma/build/index.js'), 'migrate', 'diff', '--from-empty', '--to-schema-datamodel', path.join(__dirname, '../prisma/schema.prisma'), '--script'], {
+  const diff = spawnSync(process.execPath, [path.join(__dirname, '../node_modules/prisma/build/index.js'), 'migrate', 'diff', '--from-empty', '--to-schema', path.join(__dirname, '../prisma/schema.prisma'), '--script'], {
     cwd: path.join(__dirname, '..'),
     env: process.env,
     encoding: 'utf8'
@@ -106,6 +106,8 @@ before(async () => {
   await database.query(`SET search_path TO "${schema}"`);
   await database.query(diff.stdout);
   prisma = require('../prismaClient');
+  const isolation=await prisma.$queryRaw`SELECT current_schema() AS schema`;
+  assert.equal(isolation[0].schema,schema,'All test queries must stay in the isolated schema before any fixture is written.');
   const bcrypt = require('bcrypt');
   const password = await bcrypt.hash('Testing-adoption-123!', 4);
   org = await prisma.organizacion.create({
