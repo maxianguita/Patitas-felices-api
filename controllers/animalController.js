@@ -1,7 +1,15 @@
+const {createTracking,trackingUrl}=require('../service/security');
+const {sendLink}=require('../service/transactionalEmail');
+const animalFields=require('../service/animalFields');
 // patitas-glew-api/controllers/animalController.js
 
 const prisma = require("../prismaClient");
 
+const {
+  enviarSolicitudRecibida,
+  enviarSolicitudAprobada,
+  enviarSolicitudRechazada,
+} = require("../service/emailService");
 // ----------------------------------------------------
 // Configuración
 // ----------------------------------------------------
@@ -23,7 +31,7 @@ const ALLOWED_DIR = new Set(["asc", "desc"]);
 const toInt = (value, defaultValue) => {
   const number = Number(value);
 
-  return Number.isFinite(number) && number > 0
+  return Number.isSafeInteger(number) && number > 0
     ? number
     : defaultValue;
 };
@@ -133,32 +141,16 @@ const getAllAnimals = async (req, res) => {
       dir = "desc";
     }
 
-    const where = {
-      publicado: true,
-      adoptado: false,
-
-      ...(estado
-        ? {
-            estado,
-          }
-        : {}),
-
-      ...(tipo
-        ? {
-            tipo,
-          }
-        : {}),
-
-      ...(q
-        ? {
-            nombre: {
-              contains: q,
-              mode: "insensitive",
-            },
-          }
-        : {}),
-    };
-
+    const where = { publicado:true, adoptado:false, organizacion:{is:{estado:'activa'}},
+      ...(estado?{estado}:{}), ...(tipo?{tipo}:{}), ...(q?{nombre:{contains:q.slice(0,100),mode:'insensitive'}}:{}) };
+    for(const key of ['localidad','tamanio','sexo']) if(req.query[key]) where[key]={equals:String(req.query[key]).slice(0,100),mode:'insensitive'};
+    const orgId=Number(req.query.organizacion);
+    if(Number.isSafeInteger(orgId)&&orgId>0) where.organizacionId=orgId;
+    for(const key of ['compatibleNinios','compatiblePerros','compatibleGatos']) if(req.query[key]==='si') where[key]='si';
+    if(req.query.edad==='cachorro') where.edadMeses={lte:12};
+    if(req.query.edad==='adulto') where.edadMeses={gt:12,lt:96};
+    if(req.query.edad==='mayor') where.edadMeses={gte:96};
+    if(req.query.ids!==undefined){const ids=String(req.query.ids).split(',').slice(0,100).map(Number).filter(v=>Number.isSafeInteger(v)&&v>0);where.id={in:ids};}
     const skip = (page - 1) * pageSize;
 
     const [items, total] = await Promise.all([
@@ -175,6 +167,7 @@ const getAllAnimals = async (req, res) => {
               localidad: true,
               provincia: true,
               logo: true,
+              verificada: true,
             },
           },
         },
@@ -218,7 +211,7 @@ const getAllAnimals = async (req, res) => {
     return res.status(500).json({
       message:
         "No se pudieron obtener los animales.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -241,8 +234,8 @@ const getAnimalById = async (req, res) => {
     const animal = await prisma.animal.findFirst({
       where: {
         id,
-        publicado: true,
-        adoptado: false,
+        organizacion:{is:{estado:'activa'}},
+        OR:[{publicado:true,adoptado:false},{adoptado:true,historiaPublica:true}],
       },
 
       include: {
@@ -258,6 +251,7 @@ const getAnimalById = async (req, res) => {
             localidad: true,
             provincia: true,
             logo: true,
+              verificada: true,
             instagram: true,
             facebook: true,
           },
@@ -283,7 +277,7 @@ const getAnimalById = async (req, res) => {
     return res.status(500).json({
       message:
         "No se pudo obtener el animal.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -440,7 +434,7 @@ const getMyAnimals = async (req, res) => {
     return res.status(500).json({
       message:
         "No se pudieron obtener los animales de la organización.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -500,7 +494,7 @@ const getMyAnimalById = async (req, res) => {
     return res.status(500).json({
       message:
         "No se pudo obtener el animal.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -545,7 +539,7 @@ const createAnimal = async (req, res, next) => {
     }
 
     const filename =
-      req.file?.filename || null;
+      (req.file || req.files?.imagen?.[0])?.filename || null;
 
     const finalImageUrl = filename
       ? `/uploads/${filename}`
@@ -560,6 +554,8 @@ const createAnimal = async (req, res, next) => {
     const created =
       await prisma.animal.create({
         data: {
+          ...animalFields(req.body),
+          fotos:(req.files?.fotos||[]).map(file=>`/uploads/${file.filename}`),
           nombre,
           estado,
           tipo,
@@ -644,7 +640,10 @@ const updateAnimal = async (req, res, next) => {
       adoptado,
     } = req.body;
 
-    const data = {};
+    const data = animalFields(req.body);
+    if(req.body.fotosExistentes!==undefined){let urls;try{urls=JSON.parse(req.body.fotosExistentes);}catch{return res.status(400).json({message:'Galería inválida.'});}if(!Array.isArray(urls)||urls.some(url=>!animalExistente.fotos.includes(url)))return res.status(400).json({message:'Galería inválida.'});data.fotos=urls;}
+    if(req.files?.fotos?.length) data.fotos=[...(data.fotos||animalExistente.fotos),...req.files.fotos.map(file=>'/uploads/'+file.filename)];
+    if(data.fotos?.length>6)return res.status(400).json({message:'La galería admite hasta seis fotos.'});
 
     if (nombre !== undefined) {
       const valor = String(nombre).trim();
@@ -809,7 +808,7 @@ const deleteAnimal = async (req, res) => {
     return res.status(500).json({
       message:
         "No se pudo eliminar el animal.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -883,7 +882,7 @@ const adoptarAnimal = async (req, res) => {
     return res.status(500).json({
       message:
         "No se pudo marcar el animal como adoptado.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -975,6 +974,7 @@ const crearSolicitudAdopcion = async (
       });
     }
 
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||nombreCompleto.length>150||telefono.length>40||localidad.length>150||vivienda.length>2000||motivo.length>5000||otrosAnimales.length>2000)return res.status(400).json({message:'Revisá el correo y la extensión de los datos ingresados.'});
     // Buscar animal
     const animal =
       await prisma.animal.findUnique({
@@ -990,6 +990,7 @@ const crearSolicitudAdopcion = async (
           publicado: true,
           adoptado: true,
           organizacionId: true,
+          organizacion:{select:{estado:true}},
         },
       });
 
@@ -1000,7 +1001,7 @@ const crearSolicitudAdopcion = async (
       });
     }
 
-    if (!animal.organizacionId) {
+    if (!animal.organizacionId || animal.organizacion?.estado !== 'activa') {
       return res.status(409).json({
         message:
           "El animal no tiene una organización responsable asociada.",
@@ -1049,57 +1050,102 @@ const crearSolicitudAdopcion = async (
     }
 
     // Crear solicitud
-    const solicitud =
-      await prisma.solicitudAdopcion.create({
-        data: {
-          nombreCompleto,
-          email,
-          telefono,
-          localidad,
-          vivienda,
+  const tracking=createTracking();
+  const solicitud =
+  await prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM "Animal" WHERE id = ${animalId} FOR UPDATE`;
+    const current=await tx.animal.findUnique({where:{id:animalId},include:{organizacion:true}});
+    if(!current?.publicado||current.adoptado||current.estado!=='disponible'||current.organizacion?.estado!=='activa')throw Object.assign(new Error('El animal ya no está disponible.'),{status:409});
+    if(await tx.solicitudAdopcion.findFirst({where:{animalId,email,estado:{in:ESTADOS_SOLICITUD_ABIERTA}}}))throw Object.assign(new Error('Ya existe una solicitud activa para este animal y correo.'),{status:409});
+    return tx.solicitudAdopcion.create({
+    data: {
+      seguimientoTokenHash:tracking.seguimientoTokenHash,
+      seguimientoExpira:tracking.seguimientoExpira,
+      nombreCompleto,
+      email,
+      telefono,
+      localidad,
+      vivienda,
 
-          otrosAnimales:
-            otrosAnimales || null,
+      otrosAnimales:
+        otrosAnimales || null,
 
-          motivo,
-          aceptaContacto: true,
+      motivo,
+      aceptaContacto: true,
 
-          estado: "pendiente",
+      estado: "pendiente",
 
-          animalId:
-            animal.id,
+      animalId:
+        animal.id,
 
-          organizacionId:
-            animal.organizacionId,
+      organizacionId:
+        animal.organizacionId,
+    },
+
+    include: {
+      animal: {
+        select: {
+          id: true,
+          nombre: true,
+          tipo: true,
+          imageUrl: true,
+          imagen: true,
         },
+      },
 
-        include: {
-          animal: {
-            select: {
-              id: true,
-              nombre: true,
-              tipo: true,
-              imageUrl: true,
-              imagen: true,
-            },
-          },
-
-          organizacion: {
-            select: {
-              id: true,
-              nombre: true,
-            },
-          },
+      organizacion: {
+        select: {
+          id: true,
+          nombre: true,
+          email: true,
         },
-      });
+      },
+    },
+  });
+  });
 
-    return res.status(201).json({
-      message:
-        "La solicitud de adopción fue enviada correctamente.",
+// ----------------------------------------------------
+// EMAIL - SOLICITUD RECIBIDA
+// ----------------------------------------------------
 
-      solicitud,
-    });
+try {
+  await enviarSolicitudRecibida({
+    seguimientoUrl: trackingUrl(tracking.token),
+    destinatario: solicitud.email,
+    nombre: solicitud.nombreCompleto,
+
+    animalNombre:
+      solicitud.animal.nombre,
+
+    organizacionNombre:
+      solicitud.organizacion.nombre,
+
+    organizacionEmail:
+      solicitud.organizacion.email,
+  });
+
+
+} catch (emailError) {
+  /*
+    Si falla el email, la solicitud sigue
+    siendo válida porque ya fue guardada.
+  */
+
+  console.error(
+    "⚠️ No se pudo enviar el email de solicitud recibida:",
+    emailError.message
+  );
+}
+
+return res.status(201).json({
+  message:
+    "La solicitud de adopción fue enviada correctamente.",
+
+  solicitud:{id:solicitud.id,estado:solicitud.estado},
+  seguimientoUrl:trackingUrl(tracking.token),
+});
   } catch (error) {
+    if(error.status===409)return res.status(409).json({message:error.message});
     console.error(
       "Error creando solicitud de adopción:",
       error
@@ -1108,7 +1154,7 @@ const crearSolicitudAdopcion = async (
     return res.status(500).json({
       message:
         "No se pudo enviar la solicitud de adopción.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -1227,7 +1273,7 @@ const getMySolicitudes = async (
     return res.status(500).json({
       message:
         "No se pudieron obtener las solicitudes.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -1316,7 +1362,7 @@ const getMySolicitudById = async (
     return res.status(500).json({
       message:
         "No se pudo obtener la solicitud.",
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -1325,7 +1371,6 @@ const getMySolicitudById = async (
 // Cambiar estado de solicitud
 // PATCH /api/admin/solicitudes/:id/estado
 // ----------------------------------------------------
-
 const updateSolicitudEstado = async (
   req,
   res
@@ -1347,6 +1392,10 @@ const updateSolicitudEstado = async (
         req.body?.observaciones
       );
 
+    // ==================================================
+    // VALIDACIONES
+    // ==================================================
+
     if (
       !Number.isInteger(id) ||
       id <= 0
@@ -1363,20 +1412,24 @@ const updateSolicitudEstado = async (
           "El usuario no está asociado a una organización.",
       });
     }
-if (!ESTADOS_SOLICITUD.has(estado)) {
-  return res.status(400).json({
-    message: "El estado indicado no es válido.",
-    estadoRecibido: estado,
-    estadosValidos: [...ESTADOS_SOLICITUD],
-    bodyRecibido: req.body,
-  });
-}
+
+    if (
+      !ESTADOS_SOLICITUD.has(
+        estado
+      )
+    ) {
+      return res.status(400).json({
+        message:
+          "El estado indicado no es válido.",
+      });
+    }
 
     /*
       La adopción concreta se realiza
       por otra acción porque también
       debemos actualizar el animal.
     */
+
     if (
       estado ===
       "adopcion_concretada"
@@ -1387,11 +1440,32 @@ if (!ESTADOS_SOLICITUD.has(estado)) {
       });
     }
 
+    // ==================================================
+    // BUSCAR SOLICITUD
+    // ==================================================
+
     const solicitudExistente =
       await prisma.solicitudAdopcion.findFirst({
         where: {
           id,
           organizacionId,
+        },
+
+        include: {
+          animal: {
+            select: {
+              id: true,
+              nombre: true,
+            },
+          },
+
+          organizacion: {
+            select: {
+              id: true,
+              nombre: true,
+              email: true,
+            },
+          },
         },
       });
 
@@ -1401,6 +1475,12 @@ if (!ESTADOS_SOLICITUD.has(estado)) {
           "Solicitud no encontrada o no pertenece a tu organización.",
       });
     }
+
+    if(solicitudExistente.estado==='adopcion_concretada')return res.status(409).json({message:'La adopción ya fue concretada.'});
+
+    // ==================================================
+    // ACTUALIZAR ESTADO
+    // ==================================================
 
     const data = {
       estado,
@@ -1419,7 +1499,12 @@ if (!ESTADOS_SOLICITUD.has(estado)) {
     }
 
     const solicitud =
-      await prisma.solicitudAdopcion.update({
+      await prisma.$transaction(async tx=>{
+        const record=await tx.solicitudAdopcion.findUnique({where:{id},select:{animalId:true}});
+        await tx.$queryRaw`SELECT id FROM "Animal" WHERE id = ${record.animalId} FOR UPDATE`;
+        const current=await tx.solicitudAdopcion.findUnique({where:{id},include:{animal:true}});
+        if(current.estado==='adopcion_concretada'||current.animal.adoptado)throw Object.assign(new Error('La adopción ya fue concretada.'),{status:409});
+        return tx.solicitudAdopcion.update({
         where: {
           id,
         },
@@ -1436,6 +1521,81 @@ if (!ESTADOS_SOLICITUD.has(estado)) {
           },
         },
       });
+      });
+
+    // ==================================================
+    // EMAIL SEGÚN EL NUEVO ESTADO
+    // ==================================================
+
+    const cambioDeEstado =
+      solicitudExistente.estado !==
+      estado;
+
+    if (cambioDeEstado) {
+      try {
+        const datosEmail = {
+          destinatario:
+            solicitudExistente.email,
+
+          nombre:
+            solicitudExistente.nombreCompleto,
+
+          animalNombre:
+            solicitudExistente.animal.nombre,
+
+          organizacionNombre:
+            solicitudExistente.organizacion.nombre,
+
+          organizacionEmail:
+            solicitudExistente.organizacion.email,
+        };
+
+        // ----------------------------------------------
+        // APROBADA
+        // ----------------------------------------------
+
+        if (estado === "aprobada") {
+          await enviarSolicitudAprobada(
+            datosEmail
+          );
+
+          console.log(
+            `📧 Email de aprobación enviado a ${solicitudExistente.email}`
+          );
+        }
+
+        // ----------------------------------------------
+        // RECHAZADA
+        // ----------------------------------------------
+
+        if (estado === "rechazada") {
+          await enviarSolicitudRechazada(
+            datosEmail
+          );
+
+          console.log(
+            `📧 Email de rechazo enviado a ${solicitudExistente.email}`
+          );
+        }
+      } catch (emailError) {
+        /*
+          Si falla el email, NO revertimos
+          el cambio de estado.
+
+          La asociación ya realizó
+          correctamente la acción.
+        */
+
+        console.error(
+          "⚠️ La solicitud cambió de estado pero no se pudo enviar el email:",
+          emailError.message
+        );
+      }
+    }
+
+    // ==================================================
+    // RESPUESTA
+    // ==================================================
 
     return res.status(200).json({
       message:
@@ -1444,6 +1604,7 @@ if (!ESTADOS_SOLICITUD.has(estado)) {
       solicitud,
     });
   } catch (error) {
+    if(error.status===409)return res.status(409).json({message:error.message});
     console.error(
       "Error actualizando solicitud:",
       error
@@ -1452,7 +1613,9 @@ if (!ESTADOS_SOLICITUD.has(estado)) {
     return res.status(500).json({
       message:
         "No se pudo actualizar la solicitud.",
-      error: error.message,
+
+      error:
+        error.message,
     });
   }
 };
@@ -1466,6 +1629,7 @@ if (!ESTADOS_SOLICITUD.has(estado)) {
 // ----------------------------------------------------
 
 const ESTADOS_SOLICITUD = new Set([
+  "en_contacto", "encuentro",
   "pendiente",
   "aprobada",
   "rechazada",
@@ -1473,6 +1637,7 @@ const ESTADOS_SOLICITUD = new Set([
 ]);
 
 const ESTADOS_SOLICITUD_ABIERTA = [
+  "en_contacto", "encuentro",
   "pendiente",
   "aprobada",
 ];
@@ -1585,6 +1750,10 @@ const concretarSolicitudAdopcion = async (req, res) => {
       await prisma.$transaction(
         async (tx) => {
           const ahora = new Date();
+          const claimed=await tx.animal.updateMany({where:{id:solicitud.animalId,adoptado:false,organizacionId},data:{adoptado:true,estado:'adoptado',publicado:false}});
+          if(claimed.count!==1)throw Object.assign(new Error('El animal ya fue adoptado.'),{status:409});
+          const current=await tx.solicitudAdopcion.findUnique({where:{id:solicitud.id}});
+          if(!current||!ESTADOS_SOLICITUD_ABIERTA.includes(current.estado))throw Object.assign(new Error('La solicitud ya no está activa.'),{status:409});
 
           // 1. Actualizar solicitud seleccionada
           const solicitudActualizada =
@@ -1657,6 +1826,7 @@ const concretarSolicitudAdopcion = async (req, res) => {
       ...resultado,
     });
   } catch (error) {
+    if(error.status===409)return res.status(409).json({message:error.message});
     console.error(
       "Error concretando adopción:",
       error
@@ -1666,7 +1836,7 @@ const concretarSolicitudAdopcion = async (req, res) => {
       message:
         "No se pudo concretar la adopción.",
 
-      error: error.message,
+      error: process.env.NODE_ENV==='production'?undefined:error.message,
     });
   }
 };
@@ -1692,4 +1862,4 @@ module.exports = {
   getMySolicitudById,
   updateSolicitudEstado,
   concretarSolicitudAdopcion,
-};
+}

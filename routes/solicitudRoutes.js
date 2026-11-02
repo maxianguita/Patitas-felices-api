@@ -1,3 +1,4 @@
+const rateLimit=require('../middleware/rateLimit');
 // patitas-glew-api/routes/solicitudRoutes.js
 
 const express = require("express");
@@ -19,6 +20,7 @@ const publicRouter = express.Router();
 // POST /api/solicitudes
 publicRouter.post(
   "/",
+  rateLimit({max:8}),
   animalController.crearSolicitudAdopcion
 );
 

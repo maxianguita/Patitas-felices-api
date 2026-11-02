@@ -56,14 +56,14 @@ privateRouter.get(
 // Crear un animal para la organización autenticada
 privateRouter.post(
   "/",
-  upload.single("imagen"),
+  upload.fields([{name:"imagen",maxCount:1},{name:"fotos",maxCount:6}]),
   animalController.createAnimal
 );
 
 // Actualizar un animal de la organización
 privateRouter.put(
   "/:id",
-  upload.single("imagen"),
+  upload.fields([{name:"imagen",maxCount:1},{name:"fotos",maxCount:6}]),
   animalController.updateAnimal
 );
 

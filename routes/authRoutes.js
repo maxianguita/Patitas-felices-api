@@ -1,5 +1,8 @@
 // routes/authRoutes.js
 
+const { jwtSecret } = require('../service/security');
+const { sendLink } = require('../service/transactionalEmail');
+const rateLimit = require('../middleware/rateLimit');
 const router = require("express").Router();
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
@@ -22,63 +25,14 @@ const crearHashToken = (token) =>
 // POST /auth/seed-admin
 // ----------------------------------------------------
 
-router.post("/seed-admin", async (req, res) => {
-  try {
-    const email = normalizarEmail(req.body.email);
-    const password = String(req.body.password || "");
-
-    if (!email || !password) {
-      return res.status(400).json({
-        message: "Email y contraseña son obligatorios.",
-      });
-    }
-
-    if (password.length < 8) {
-      return res.status(400).json({
-        message: "La contraseña debe tener al menos 8 caracteres.",
-      });
-    }
-
-    const usuarioExistente = await prisma.usuario.findUnique({
-      where: { email },
-    });
-
-    if (usuarioExistente) {
-      return res.status(409).json({
-        message: "Ya existe un usuario registrado con ese correo.",
-      });
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    const created = await prisma.usuario.create({
-      data: {
-        email,
-        password: hashedPassword,
-        rol: "admin",
-        activo: true,
-      },
-    });
-
-    return res.status(201).json({
-      id: created.id,
-      email: created.email,
-    });
-  } catch (error) {
-    console.error("Error creando administrador:", error);
-
-    return res.status(500).json({
-      message: "No se pudo crear el administrador.",
-    });
-  }
-});
+// Bootstrap is available only through scripts/bootstrap-admin.js.
 
 // ----------------------------------------------------
 // Iniciar sesión
 // POST /auth/login
 // ----------------------------------------------------
 
-router.post("/login", async (req, res) => {
+router.post("/login", rateLimit(), async (req, res) => {
   try {
     const email = normalizarEmail(req.body.email);
     const password = String(req.body.password || "");
@@ -105,6 +59,8 @@ router.post("/login", async (req, res) => {
       });
     }
 
+    const organizacion = usuario.organizacionId ? await prisma.organizacion.findUnique({where:{id:usuario.organizacionId}}) : null;
+    if (organizacion && organizacion.estado !== 'activa') return res.status(403).json({message:'La organización está pendiente de aprobación o suspendida.'});
     const passwordCorrecta = await bcrypt.compare(
       password,
       usuario.password
@@ -119,11 +75,12 @@ router.post("/login", async (req, res) => {
     const token = jwt.sign(
       {
         id: usuario.id,
+        version: usuario.tokenVersion,
         email: usuario.email,
         rol: usuario.rol,
         organizacionId: usuario.organizacionId,
       },
-      process.env.JWT_SECRET || "dev_secret",
+      jwtSecret(),
       {
         expiresIn: "8h",
       }
@@ -153,7 +110,7 @@ router.post("/login", async (req, res) => {
 // POST /auth/olvide-password
 // ----------------------------------------------------
 
-router.post("/olvide-password", async (req, res) => {
+router.post("/olvide-password", rateLimit({max:5}), async (req, res) => {
   try {
     const email = normalizarEmail(req.body.email);
 
@@ -205,24 +162,10 @@ router.post("/olvide-password", async (req, res) => {
       `${frontendUrl}/admin/restablecer-password` +
       `?token=${encodeURIComponent(token)}`;
 
-    // Solo para desarrollo local
-    console.log("");
-    console.log("==========================================");
-    console.log("ENLACE PARA RESTABLECER LA CONTRASEÑA");
-    console.log(enlaceRecuperacion);
-    console.log("Válido durante 30 minutos");
-    console.log("==========================================");
-    console.log("");
-
-    return res.status(200).json({
-      message: MENSAJE_RECUPERACION,
-
-      // Se devuelve solo mientras desarrollamos.
-      enlaceDesarrollo:
-        process.env.NODE_ENV !== "production"
-          ? enlaceRecuperacion
-          : undefined,
-    });
+    try {
+      await sendLink({to:usuario.email,subject:'Recuperar tu acceso a Patitas Glew',message:'Recibimos un pedido para cambiar tu contraseña. El enlace vence en 30 minutos. Si no lo solicitaste, ignorá este correo.',url:enlaceRecuperacion,label:'Crear nueva contraseña'});
+    } catch { console.error('No se pudo entregar el correo de recuperación.'); }
+    return res.status(200).json({message:MENSAJE_RECUPERACION});
   } catch (error) {
     console.error(
       "Error solicitando recuperación de contraseña:",
@@ -241,7 +184,7 @@ router.post("/olvide-password", async (req, res) => {
 // POST /auth/restablecer-password
 // ----------------------------------------------------
 
-router.post("/restablecer-password", async (req, res) => {
+router.post("/restablecer-password", rateLimit(), async (req, res) => {
   try {
     const token = String(req.body.token || "").trim();
     const nuevaPassword = String(
@@ -286,16 +229,19 @@ router.post("/restablecer-password", async (req, res) => {
       10
     );
 
-    await prisma.usuario.update({
+    const consumed=await prisma.usuario.updateMany({
       where: {
-        id: usuario.id,
+        id: usuario.id,resetTokenHash,resetTokenExpira:{gt:new Date()},
       },
       data: {
         password: passwordHash,
+        tokenVersion: {increment:1},
         resetTokenHash: null,
         resetTokenExpira: null,
       },
     });
+
+    if(consumed.count!==1)return res.status(400).json({message:'El enlace ya fue usado o venció.'});
 
     return res.status(200).json({
       message:
@@ -386,6 +332,7 @@ router.patch(
         },
         data: {
           password: passwordHash,
+        tokenVersion: {increment:1},
           resetTokenHash: null,
           resetTokenExpira: null,
         },
@@ -415,6 +362,7 @@ router.patch(
 
 router.post(
   "/registrar-organizacion",
+  rateLimit({max:5}),
   async (req, res) => {
     try {
       const {
@@ -527,7 +475,7 @@ router.post(
                       provincia || ""
                     ).trim() || null,
 
-                  estado: "activa",
+                  estado: "pendiente",
                 },
               });
 

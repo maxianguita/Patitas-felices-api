@@ -1,0 +1,38 @@
+{
+  "status": "prepared_pending_billing_approval",
+  "workspaceId": "tea-d4eakne3jp1c73c2a0qg",
+  "frontendUrl": "https://patitas-felices-frontend-ten.vercel.app",
+  "apiUrl": "https://patitas-felices-api.onrender.com",
+  "existingBackend": {
+    "id": "srv-da48p02jobas73ahtmrg",
+    "name": "Patitas-felices-api",
+    "currentPlan": "free",
+    "proposedPlan": "starter",
+    "estimatedMonthlyUsd": 7
+  },
+  "database": {
+    "name": "patitas-felices-db-prod",
+    "databaseName": "patitas_felices",
+    "databaseUser": "patitas_admin",
+    "plan": "basic_256mb",
+    "version": "17",
+    "region": "oregon",
+    "diskSizeGB": 1,
+    "diskAutoscaling": false,
+    "estimatedMonthlyComputeUsd": 6,
+    "estimatedMonthlyStorageUsd": 0.30
+  },
+  "photos": {
+    "name": "patitas-photos",
+    "mountPath": "/var/data/patitas",
+    "uploadDir": "/var/data/patitas/uploads",
+    "sizeGB": 1,
+    "estimatedMonthlyUsd": 0.25
+  },
+  "estimatedMonthlyBaseUsd": 13.55,
+  "exclusions": ["taxes", "exchange rates", "usage beyond included quotas", "future storage increases"],
+  "dataPolicy": "Initialize a new production database. Do not copy local test records or photos. The previous Render database ID returns 404.",
+  "moderatorEmail": "maxi.7anguita@gmail.com",
+  "moderatorPolicy": "Use a new production password; never reuse the password shared for local development.",
+  "unrelatedProjects": "No changes to Gym Pass or other services."
+}

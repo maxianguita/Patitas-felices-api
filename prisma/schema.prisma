@@ -27,6 +27,14 @@ model Animal {
   organizacionId     Int?
   personalidad       String?
   publicado          Boolean   @default(true)
+  fotos              String[] @default([])
+  videoUrl           String?
+  edadMeses          Int?
+  compatibleNinios   String @default("sin_evaluar")
+  compatiblePerros   String @default("sin_evaluar")
+  compatibleGatos    String @default("sin_evaluar")
+  historiaPublica    Boolean @default(false)
+  historiaAdopcion   String?
   raza               String?
   requisitos         String?
   sexo               String?
@@ -71,6 +79,11 @@ model Organizacion {
   fechaCreacion      DateTime @default(now())
   fechaActualizacion DateTime @default(now()) @updatedAt
 
+  verificada Boolean @default(false)
+  latitud Float?
+  longitud Float?
+  mostrarUbicacion Boolean @default(false)
+
   animales    Animal[]
   solicitudes SolicitudAdopcion[]
   usuarios    Usuario[]
@@ -91,6 +104,8 @@ model SolicitudAdopcion {
 
   // Gestión de la solicitud
   estado          String    @default("pendiente")
+  seguimientoTokenHash String? @unique
+  seguimientoExpira DateTime?
   observaciones   String?
   fechaResolucion DateTime?
 
@@ -122,8 +137,57 @@ model Usuario {
   organizacionId     Int?
   resetTokenExpira   DateTime?
   resetTokenHash     String?
+  tokenVersion Int @default(0)
 
   organizacion Organizacion? @relation(fields: [organizacionId], references: [id])
+  avisosModerados AvisoHallazgo[]
 
   @@index([organizacionId])
+}
+
+model AvisoHallazgo {
+  id Int @id @default(autoincrement())
+  categoria String @default("encontrado")
+  nombreAnimal String?
+  color String?
+  tamanio String?
+  sexo String?
+  tipo String
+  situacion String
+  descripcion String
+  localidad String
+  zona String
+  imagen String
+  fechaAvistamiento DateTime
+  nombreContacto String
+  emailContacto String
+  telefonoContacto String?
+  aceptaContacto Boolean
+  estadoRevision String @default("pendiente")
+  estadoCaso String @default("abierto")
+  motivoModeracion String?
+  moderadorId Int?
+  moderador Usuario? @relation(fields: [moderadorId], references: [id], onDelete: SetNull)
+  moderadoEn DateTime?
+  gestionTokenHash String @unique
+  gestionExpira DateTime
+  expiraPublicacion DateTime
+  fechaCreacion DateTime @default(now())
+  fechaActualizacion DateTime @updatedAt
+  mensajes MensajeHallazgo[]
+
+  @@index([estadoRevision, expiraPublicacion])
+  @@index([localidad])
+}
+
+model MensajeHallazgo {
+  id Int @id @default(autoincrement())
+  avisoId Int
+  aviso AvisoHallazgo @relation(fields: [avisoId], references: [id], onDelete: Cascade)
+  nombre String
+  email String
+  mensaje String
+  fechaCreacion DateTime @default(now())
+
+  @@index([avisoId, fechaCreacion])
 }

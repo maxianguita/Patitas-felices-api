@@ -3,6 +3,7 @@ node_modules
 # Variables de entorno
 .env
 .env.*
+!.env.example
 
 # Prisma generado
 /generated/prisma
@@ -15,3 +16,11 @@ yarn-error.log*
 # Sistema
 .DS_Store
 Thumbs.db
+# Local verification output
+test-adopciones.txt
+
+# Runtime photos and database backups must never be published as source.
+/uploads/*
+!/uploads/uploadMiddleware.js
+/backups/
+/deployment-backups/
